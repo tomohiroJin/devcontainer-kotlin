@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.10"
+kotlin = "2.2.21"
 ktlint = "1.8.0"          # ktlint 本体（ktlint-gradle が呼び出す CLI のバージョン）
 ktlintGradle = "14.2.0"   # ktlint-gradle プラグイン
 detekt = "1.23.8"

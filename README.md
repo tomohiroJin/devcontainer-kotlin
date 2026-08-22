@@ -157,11 +157,61 @@ Docker が動くのはリモートホスト側なので、ローカルの Docker
 
 | 対象 | 変更箇所 |
 | --- | --- |
-| Kotlin / ktlint / detekt | `gradle/libs.versions.toml` |
+| Kotlin / ktlint / detekt | `gradle/libs.versions.toml`（**Kotlin は 2.2.x が上限**。理由は下記） |
 | JDK | `.devcontainer/devcontainer.json` の `image` タグと `build.gradle.kts` の `jvmToolchain(21)` の両方 |
 | Gradle | `./gradlew wrapper --gradle-version <version>` を実行 |
 
 変更後は **Dev Containers: Rebuild Container** でコンテナを作り直す。
+
+## トラブルシューティング
+
+### エディタ上でコードが真っ赤になる
+
+`Cannot access built-in declaration 'kotlin.String'.` (`MISSING_BUILT_IN_DECLARATION`) が
+全ファイルに出る場合、原因は次の 2 つのどちらか。**どちらもビルド自体は成功する**ので、
+「`./gradlew build` は通るのにエディタだけ赤い」という形で現れる。
+
+#### 原因 1: Gradle の設定キャッシュ（`org.gradle.configuration-cache=true`）
+
+Kotlin 言語サーバは、依存解決のために init スクリプトで `kotlinLSPProjectDeps` という
+タスクを注入し、その `doLast` の中で `Task.project` を参照する。これは設定キャッシュが
+禁止している操作なので `./gradlew` が失敗し、言語サーバはクラスパスを一切取得できない。
+
+```
+> Execution of task ':kotlinLSPProjectDeps' caused invocation of 'Task.project'
+  by task ':compileJava' at execution time which is unsupported with the configuration cache.
+```
+
+そのため `gradle.properties` で設定キャッシュを**有効にしていない**。速度改善のつもりで
+有効化するとエディタが壊れるので注意。
+
+#### 原因 2: Kotlin のバージョンが新しすぎる
+
+`fwcd.kotlin` が使う [kotlin-language-server](https://github.com/fwcd/kotlin-language-server)
+は **Kotlin コンパイラ 2.1.0 を同梱**しており（最新リリース 1.3.13 / 2025-01、拡張自体も 2024-12 で更新停止）、
+それより新しい stdlib のメタデータを読めない。
+
+実測した結果は次のとおり。`String` などの組み込み型はコンパイラ内蔵の定義で解決されるため、
+バージョンが高すぎる場合は `println` や `firstOrNull` といった **stdlib のトップレベル関数だけが
+未解決になる**という中途半端な壊れ方をする。
+
+| Kotlin | 言語サーバの診断結果 |
+| --- | --- |
+| 2.2.21 | エラー 0 件 ✅ |
+| 2.2.0 | エラー 0 件 ✅ |
+| 2.3.10 / 2.3.21 | `Unresolved reference: println` / `firstOrNull` ❌ |
+| 2.4.10 | 同上 ❌ |
+
+このため **Kotlin は 2.2.x に固定している**。ビルド自体は 2.4.x でも通るので、
+エディタ支援より新しい言語機能を優先するなら `gradle/libs.versions.toml` を上げてよい。
+その場合はエディタの赤線を諦めるか、`devcontainer.json` に
+`"kotlin.diagnostics.enabled": false` を足して診断表示自体を切ることになる。
+
+### 拡張のインストール後も補完が効かない
+
+言語サーバがクラスパスを解決し終えるまで初回は 1 分ほどかかる。
+`Output` パネルの **Kotlin** チャンネルに `Successfully resolved dependencies ... using Gradle`
+が出れば成功している。出ていない場合は上記 2 つを疑う。
 
 ## メモ
 
