@@ -1,0 +1,20 @@
+# detekt の追加設定。`buildUponDefaultConfig = true` なので、
+# ここに書いたものだけが既定値に上書きされる（全ルールを列挙する必要はない）。
+# 既定値の一覧: https://detekt.dev/docs/rules/comments
+
+naming:
+  FunctionNaming:
+    # テストではバッククォート付きの日本語混じり関数名を使いたいので除外する
+    excludes:
+      - "**/test/**"
+      - "**/androidTest/**"
+
+style:
+  MagicNumber:
+    excludes:
+      - "**/test/**"
+
+complexity:
+  LongParameterList:
+    functionThreshold: 6
+    constructorThreshold: 7

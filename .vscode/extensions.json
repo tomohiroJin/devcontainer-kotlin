@@ -1,0 +1,18 @@
+{
+  // ここはローカル(UI)側の VSCode に入れる拡張。
+  // フォルダを開いた時に「推奨拡張機能をインストールしますか?」と案内が出る。
+  // 手動で入れる場合は: Cmd+Shift+P → "Extensions: Show Recommended Extensions"
+  // 一括で入れる場合は: ./scripts/install-host-extensions.sh
+  //
+  // ※ コンテナ内に入る拡張 (Kotlin / Gradle など) は
+  //    .devcontainer/devcontainer.json 側で自動インストールされるので、ここには書かない。
+  "recommendations": [
+    // リモート開発一式 (Dev Containers / Remote-SSH / WSL / Tunnels)
+    "ms-vscode-remote.vscode-remote-extensionpack",
+    // リモート接続先の一覧・切り替え UI
+    "ms-vscode.remote-explorer",
+    // コンテナ / イメージ / ボリュームの管理
+    "ms-azuretools.vscode-docker"
+  ],
+  "unwantedRecommendations": []
+}

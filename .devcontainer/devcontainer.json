@@ -1,0 +1,71 @@
+// Kotlin (JVM) 開発用 Dev Container
+// 仕様: https://containers.dev/implementors/json_reference/
+{
+  "name": "Kotlin (JDK 21 / Gradle)",
+
+  // Microsoft 公式の Java 開発用イメージ (JDK 21 / Debian bookworm)
+  "image": "mcr.microsoft.com/devcontainers/java:1-21-bookworm",
+
+  "features": {
+    // JDK 本体はイメージ同梱のものを使い、Gradle だけ追加でインストールする。
+    // (通常のビルドは ./gradlew を使うので、これは `gradle init` などの補助用)
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "none",
+      "installGradle": true,
+      "gradleVersion": "latest"
+    }
+  },
+
+  // 依存ライブラリ・Gradle ディストリビューションのキャッシュを名前付きボリュームに逃がす。
+  // これでコンテナを再作成しても依存の再ダウンロードが発生しない。
+  "mounts": [
+    "source=devcontainer-kotlin-gradle,target=/home/vscode/.gradle,type=volume"
+  ],
+
+  // 名前付きボリュームは root 所有で作られるため、remoteUser に渡し直す。
+  "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.gradle && ./gradlew --version",
+
+  "customizations": {
+    "vscode": {
+      // ここに書いた拡張は、コンテナに接続した時点で VSCode が自動インストールする
+      // (確認ダイアログは出ない)。リモート先の VSCode Server 側に入る。
+      "extensions": [
+        // --- Kotlin 本体 ---
+        "fwcd.kotlin", // 言語サーバ + デバッガ
+        // --- Gradle / JVM ツールチェイン ---
+        "vscjava.vscode-gradle", // Gradle タスクの GUI 実行
+        "redhat.java", // Java 言語サーバ (Gradle プロジェクトの読み込みに必要)
+        "vscjava.vscode-java-debug", // JVM デバッガ
+        "vscjava.vscode-java-test", // テストエクスプローラ
+        "vscjava.vscode-java-dependency", // 依存関係ツリー
+        // --- 共通 ---
+        "editorconfig.editorconfig"
+      ],
+      "settings": {
+        // Kotlin (fwcd.kotlin)
+        "kotlin.java.home": "/usr/lib/jvm/msopenjdk-current",
+        "kotlin.compiler.jvm.target": "21",
+        // 言語サーバの内蔵フォーマッタ (ktfmt) を無効化する。
+        // 書式は ktlint (./gradlew ktlintFormat) に一本化しており、
+        // 有効のままだと ktfmt が整形 → ktlintCheck が落ちる、という衝突が起きる。
+        "kotlin.formatting.formatter": "none",
+        // Java / Gradle (redhat.java)
+        "java.jdt.ls.java.home": "/usr/lib/jvm/msopenjdk-current",
+        "java.import.gradle.enabled": true,
+        "java.import.gradle.wrapper.enabled": true,
+        "java.configuration.updateBuildConfiguration": "automatic",
+        // エディタ共通
+        "files.eol": "\n",
+        "editor.formatOnSave": true,
+        "[kotlin]": {
+          "editor.tabSize": 4,
+          "editor.insertSpaces": true,
+          // 上記のとおり Kotlin の整形は Gradle 側で行う
+          "editor.formatOnSave": false
+        }
+      }
+    }
+  },
+
+  "remoteUser": "vscode"
+}

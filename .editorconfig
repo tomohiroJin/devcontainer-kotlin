@@ -1,0 +1,28 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{kt,kts}]
+# ktlint の設定。`./gradlew ktlintFormat` / `ktlintCheck` がここを読む。
+# ルール一覧: https://pinterest.github.io/ktlint/latest/rules/standard/
+ktlint_code_style = ktlint_official
+max_line_length = 140
+# テストのバッククォート付き関数名を許可する
+ktlint_standard_function-naming = disabled
+# import の * を許可しない
+ij_kotlin_packages_to_use_import_on_demand = unset
+
+[*.{json,jsonc,yml,yaml,toml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[{gradlew,*.sh}]
+indent_size = 2

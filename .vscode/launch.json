@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // fwcd.kotlin 拡張が提供するデバッガ。ブレークポイントを置いて F5。
+      "type": "kotlin",
+      "request": "launch",
+      "name": "Kotlin: Run main",
+      "projectRoot": "${workspaceFolder}",
+      "mainClass": "com.example.app.MainKt"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 通常の検証。Gradle のキャッシュが効くので速い。
+  # `build` に ktlintCheck / detekt / test がすべて紐づいている。
+  build:
+    name: build (ktlint + detekt + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - run: ./gradlew build
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: |
+            build/reports/tests/
+            build/reports/detekt/
+            build/reports/ktlint/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Dev Container そのものが壊れていないかの確認。
+  # ローカルで使うのと同一のイメージ・同一の JDK でビルドが通ることを保証する。
+  # (Gradle キャッシュは効かないので build ジョブより遅い)
+  devcontainer:
+    name: devcontainer parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and test inside the dev container
+        uses: devcontainers/ci@v0.3
+        with:
+          runCmd: ./gradlew build

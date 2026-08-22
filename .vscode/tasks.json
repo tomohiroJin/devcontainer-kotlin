@@ -1,0 +1,66 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "gradle: build",
+      "detail": "コンパイル + ktlint + detekt + テスト",
+      "type": "shell",
+      "command": "./gradlew build",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "gradle: test",
+      "type": "shell",
+      "command": "./gradlew test",
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "gradle: run",
+      "type": "shell",
+      "command": "./gradlew run",
+      "problemMatcher": []
+    },
+    {
+      "label": "ktlint: format",
+      "detail": "Kotlin のソースを ktlint で整形する（保存時整形の代わり）",
+      "type": "shell",
+      "command": "./gradlew ktlintFormat",
+      "problemMatcher": {
+        "owner": "kotlin",
+        "fileLocation": ["absolute"],
+        "pattern": {
+          "regexp": "^(.*\\.kts?):(\\d+):(\\d+)\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    },
+    {
+      "label": "ktlint: check",
+      "type": "shell",
+      "command": "./gradlew ktlintCheck",
+      "problemMatcher": {
+        "owner": "kotlin",
+        "fileLocation": ["absolute"],
+        "pattern": {
+          "regexp": "^(.*\\.kts?):(\\d+):(\\d+)\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    },
+    {
+      "label": "detekt",
+      "detail": "静的解析。レポートは build/reports/detekt/detekt.html",
+      "type": "shell",
+      "command": "./gradlew detekt",
+      "problemMatcher": []
+    }
+  ]
+}
