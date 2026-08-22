@@ -56,3 +56,6 @@ jobs:
         uses: devcontainers/ci@v0.3
         with:
           runCmd: ./gradlew build
+          # イメージをレジストリに push する用途ではないので明示的に無効化する
+          # (未指定だと "imageName is required to push images" の注釈が毎回出る)
+          push: never
