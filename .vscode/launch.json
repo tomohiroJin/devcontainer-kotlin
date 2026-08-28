@@ -1,13 +1,38 @@
 {
+  // どちらも「アタッチ」構成であることに注意。
+  //
+  // fwcd.kotlin が持っていた「F5 一発で main を起動する」デバッガは、
+  // JetBrains の Kotlin LSP への移行にあわせて無くなった。代わりに
+  //   1. Tasks: Run Task → `gradle: run (debug-jvm)` でアプリを待機状態で起動する
+  //      (./gradlew run --debug-jvm はポート 5005 で接続を待ってから main に入る)
+  //      テストをデバッグしたい場合は `gradle: test (debug-jvm)` を使う。
+  //      こちらは対象を絞らないと全テストが順に止まりに来るので注意。
+  //   2. F5 で下の構成のどちらかを選んでアタッチする
+  // という 2 手順になる。詳細は README の「デバッグ」を参照。
   "version": "0.2.0",
   "configurations": [
     {
-      // fwcd.kotlin 拡張が提供するデバッガ。ブレークポイントを置いて F5。
-      "type": "kotlin",
-      "request": "launch",
-      "name": "Kotlin: Run main",
-      "projectRoot": "${workspaceFolder}",
-      "mainClass": "com.example.app.MainKt"
+      // vscjava.vscode-java-debug による素の JDWP アタッチ。
+      // 言語に依存しないので、LSP 側の実装状況に左右されない。
+      "type": "java",
+      "request": "attach",
+      "name": "Kotlin: Attach (JDWP, 5005)",
+      "hostName": "localhost",
+      "port": 5005,
+      "sourcePaths": [
+        "${workspaceFolder}/src/main/kotlin",
+        "${workspaceFolder}/src/test/kotlin"
+      ]
+    },
+    {
+      // JetBrains の Kotlin LSP が提供するデバッガ。IntelliJ のデバッガが土台で、
+      // Kotlin のインライン関数やコルーチンの扱いは本来こちらのほうが正確。
+      // ただし Alpha かつ設定項目が未公開なので、うまくいかない場合は上を使うこと。
+      "type": "intellij_debugger",
+      "request": "attach",
+      "name": "Kotlin: Attach (IntelliJ debugger / 実験的)",
+      "hostName": "localhost",
+      "port": 5005
     }
   ]
 }
