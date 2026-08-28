@@ -3,8 +3,11 @@
 {
   "name": "Kotlin (JDK 21 / Gradle)",
 
-  // Microsoft 公式の Java 開発用イメージ (JDK 21 / Debian bookworm)
-  "image": "mcr.microsoft.com/devcontainers/java:1-21-bookworm",
+  // イメージは Dockerfile 経由。ベースは公式の devcontainers/java:1-21-bookworm で、
+  // 拡張機能ディレクトリを vscode 所有で先に作るためだけに一枚かぶせている (理由は Dockerfile 参照)。
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
 
   "features": {
     // JDK 本体はイメージ同梱のものを使い、Gradle だけ追加でインストールする。
@@ -16,13 +19,24 @@
     }
   },
 
-  // 依存ライブラリ・Gradle ディストリビューションのキャッシュを名前付きボリュームに逃がす。
-  // これでコンテナを再作成しても依存の再ダウンロードが発生しない。
   "mounts": [
-    "source=devcontainer-kotlin-gradle,target=/home/vscode/.gradle,type=volume"
+    // 依存ライブラリと Gradle ディストリビューションのキャッシュ。
+    "source=devcontainer-kotlin-gradle,target=/home/vscode/.gradle,type=volume",
+    // 拡張機能の展開先。Kotlin LSP は展開後 1.2GB (実測) あり、Rebuild Container の
+    // たびに落とし直すと待ち時間が大きいのでボリュームに逃がしている。
+    // VSCode Server 本体 (~/.vscode-server/bin) は含めない。あれは VSCode の
+    // バージョンに紐づくので、ボリュームに残すと古い版が溜まるだけになる。
+    //
+    // 代償: このボリュームは Rebuild でも消えないので、下の extensions に書いて
+    // いない拡張も残り続ける。とくに Extension Pack for Java を一度でも入れると
+    // redhat.java (Eclipse JDT) が居座り、Kotlin には何も提供しないまま常駐する。
+    // 掃除は ./scripts/prune-container-extensions.sh、予防は
+    // .vscode/extensions.json の unwantedRecommendations。
+    "source=devcontainer-kotlin-extensions,target=/home/vscode/.vscode-server/extensions,type=volume"
   ],
 
   // 名前付きボリュームは root 所有で作られるため、remoteUser に渡し直す。
+  // (.vscode-server/extensions 側は Dockerfile で先回りしてあるのでここでは触らない)
   "postCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.gradle && ./gradlew --version",
 
   "customizations": {
@@ -31,36 +45,49 @@
       // (確認ダイアログは出ない)。リモート先の VSCode Server 側に入る。
       "extensions": [
         // --- Kotlin 本体 ---
-        "fwcd.kotlin", // 言語サーバ + デバッガ
+        // JetBrains 公式の Kotlin 言語サーバ。IntelliJ IDEA と Kotlin プラグインの
+        // 実装がそのまま土台になっている。JBR 同梱なので JDK の追加設定は要らない。
+        // プラットフォーム別ビルドが Marketplace にあり、コンテナ側 (linux) の
+        // 正しい版を VSCode が選んで入れてくれる。
+        "JetBrains.kotlin-server",
         // --- Gradle / JVM ツールチェイン ---
+        //
+        // Extension Pack for Java (vscjava.vscode-java-pack) ではなく、必要な 2 つだけを
+        // 個別に入れている。パックは redhat.java (Eclipse JDT) を依存として連れてくるが、
+        // JDT は Java 専用エンジンで .kt には何も提供せず、Kotlin LSP と同じ Gradle
+        // プロジェクトを二重にインポートしたうえで JVM を 1 つ余計に常駐させるだけになる。
+        // JetBrains 自身も、自社の言語サーバと Red Hat / Oracle の Java 拡張は機能が
+        // 重複するので併用時は一方を無効化するよう案内している。
+        // 下の 2 つはどちらも extensionDependencies が空で、単体で動作する。
         "vscjava.vscode-gradle", // Gradle タスクの GUI 実行
-        "redhat.java", // Java 言語サーバ (Gradle プロジェクトの読み込みに必要)
-        "vscjava.vscode-java-debug", // JVM デバッガ
-        "vscjava.vscode-java-test", // テストエクスプローラ
-        "vscjava.vscode-java-dependency", // 依存関係ツリー
+        "vscjava.vscode-java-debug", // JVM デバッガ (JDWP アタッチ用)
         // --- 共通 ---
-        "editorconfig.editorconfig"
+        "editorconfig.editorconfig", // .editorconfig の適用
+        "tamasfe.even-better-toml", // gradle/libs.versions.toml の編集支援
+        "github.vscode-github-actions", // .github/workflows/ の編集支援
+        "usernamehw.errorlens" // 診断を行内に直接表示する (見落とし防止)
       ],
       "settings": {
-        // Kotlin (fwcd.kotlin)
-        "kotlin.java.home": "/usr/lib/jvm/msopenjdk-current",
-        "kotlin.compiler.jvm.target": "21",
-        // 言語サーバの内蔵フォーマッタ (ktfmt) を無効化する。
-        // 書式は ktlint (./gradlew ktlintFormat) に一本化しており、
-        // 有効のままだと ktfmt が整形 → ktlintCheck が落ちる、という衝突が起きる。
-        "kotlin.formatting.formatter": "none",
-        // Java / Gradle (redhat.java)
-        "java.jdt.ls.java.home": "/usr/lib/jvm/msopenjdk-current",
-        "java.import.gradle.enabled": true,
-        "java.import.gradle.wrapper.enabled": true,
-        "java.configuration.updateBuildConfiguration": "automatic",
-        // エディタ共通
+        // --- Kotlin LSP (JetBrains.kotlin-server) ---
+        // インポータを Gradle に固定する。未指定でも自動判定されるが、
+        // 明示しておくと取り違えとその分の起動時間がなくなる。
+        "intellij.buildTool": "gradle",
+        // シンボル解決に使う JDK。イメージの JAVA_HOME と同じ場所を指す。
+        "intellij.jdkForSymbolResolution": "/usr/lib/jvm/msopenjdk-current",
+        //
+        // 注意: intellij.dataSharing / intellij.region はここに書かないこと。
+        // devcontainer 上で先に設定するとサーバの初期セットアップがハングする。
+        // https://github.com/Kotlin/kotlin-lsp/issues/251
+        //
+        // --- エディタ共通 ---
         "files.eol": "\n",
         "editor.formatOnSave": true,
         "[kotlin]": {
           "editor.tabSize": 4,
           "editor.insertSpaces": true,
-          // 上記のとおり Kotlin の整形は Gradle 側で行う
+          // Kotlin の整形は ktlint (./gradlew ktlintFormat) に一本化している。
+          // LSP 内蔵のフォーマッタは IntelliJ のルールなので、保存時に走らせると
+          // ktlintCheck と衝突する。詳細は README の「保存時の自動整形について」。
           "editor.formatOnSave": false
         }
       }
