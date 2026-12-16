@@ -1,0 +1,24 @@
+# 依存の更新を毎週確認し、PR で提案する。
+# gradle: gradle/libs.versions.toml (Kotlin / ktlint / detekt / logback) と Gradle Wrapper。
+#   ロックファイル (gradle.lockfile ほか) が PR で更新されない場合は、
+#   `./gradlew build dependencies buildEnvironment --write-locks` を実行してコミットする。
+# github-actions: .github/workflows/ のコミット SHA 固定。
+# docker: .devcontainer/Dockerfile のベースイメージ (タグとダイジェスト)。
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      kotlin:
+        patterns: ['org.jetbrains.kotlin*']
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /.devcontainer
+    schedule:
+      interval: weekly

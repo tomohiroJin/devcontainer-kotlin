@@ -4,38 +4,88 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 新しく公開された脆弱性を拾うため、依存を変えていなくても週 1 回は監査する。
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  # 通常の検証。Gradle のキャッシュが効くので速い。
+  # ホスト側 (コンテナを使わない場合) の検証。Linux / Windows / macOS で同じビルドを走らせる。
   # `build` に ktlintCheck / detekt / test がすべて紐づいている。
   build:
-    name: build (ktlint + detekt + test)
-    runs-on: ubuntu-latest
+    name: build (ktlint + detekt + test, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v5
+      - name: Every file is checked out with LF line endings (except *.bat)
+        # core.autocrlf の設定に関係なく、.gitattributes どおりにチェックアウトされることを確認する。
+        # gradlew.bat だけは cmd.exe のために CRLF にしている。
+        run: |
+          wrong=$(git ls-files --eol | grep -Ev '^i/(lf|none|-text) +w/(lf|none|-text) ' | grep -Ev 'w/crlf[[:space:]]+attr/text eol=crlf[[:space:]]+[^[:space:]]+\.bat$' || true)
+          if [ -n "$wrong" ]; then
+            printf '%s\n' "$wrong"
+            exit 1
+          fi
+
+      - name: The Gradle wrapper JAR is the official one
+        # Gradle 9.9.4 の公式 wrapper JAR の SHA-256 (services.gradle.org/versions/all の wrapperChecksum)。
+        run: |
+          expected=621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8
+          if command -v sha256sum >/dev/null; then
+            actual=$(sha256sum gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)
+          else
+            actual=$(shasum -a 256 gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)
+          fi
+          test "$actual" = "$expected"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - run: ./gradlew build
 
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          version: v0.77.0
+          cache: true
+
+      - name: Audit locked Gradle dependencies
+        # gradle.lockfile (コンパイル・テスト・ktlint・detekt・Kotlin コンパイラ) と
+        # buildscript-gradle.lockfile (Gradle プラグイン) を検査する。
+        # すべての深刻度を表示し、HIGH / CRITICAL があれば失敗させる。
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          trivy fs --include-dev-deps --scanners vuln --skip-dirs build --skip-dirs .gradle .
+          trivy fs --include-dev-deps --scanners vuln --skip-dirs build --skip-dirs .gradle \
+            --severity HIGH,CRITICAL --exit-code 1 --quiet .
+
       - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reports
+          name: reports-${{ matrix.os }}
           path: |
             build/reports/tests/
             build/reports/detekt/
@@ -45,17 +95,53 @@ jobs:
 
   # Dev Container そのものが壊れていないかの確認。
   # ローカルで使うのと同一のイメージ・同一の JDK でビルドが通ることを保証する。
-  # (Gradle キャッシュは効かないので build ジョブより遅い)
+  # 開発者が使う 2 つのアーキテクチャ (amd64 と、Apple シリコンの Mac が使う arm64) を
+  # それぞれのランナーでビルド・検査する。(Gradle キャッシュは効かないので build ジョブより遅い)
   devcontainer:
-    name: devcontainer parity
-    runs-on: ubuntu-latest
+    name: devcontainer parity (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The apt signing key of the GitHub CLI is the reviewed one
+        run: sha256sum -c .devcontainer/apt/SHA256SUMS
 
       - name: Build and test inside the dev container
-        uses: devcontainers/ci@v0.3
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3
         with:
-          runCmd: ./gradlew build
           # イメージをレジストリに push する用途ではないので明示的に無効化する
           # (未指定だと "imageName is required to push images" の注釈が毎回出る)
           push: never
+          runCmd: |
+            set -eu
+            ./gradlew build
+            test "$(id -un)" = vscode
+            test "$(uname -m)" = "$(case '${{ matrix.arch }}' in amd64) echo x86_64;; arm64) echo aarch64;; esac)"
+            # devcontainer.json の intellij.jdkForSymbolResolution が指す JDK 21
+            test "$JAVA_HOME" = /usr/lib/jvm/msopenjdk-current
+            "$JAVA_HOME/bin/java" -version 2>&1 | grep -q 'version "21\.'
+            git --version
+            gh --version
+            test "$(git config --system init.defaultBranch)" = main
+            test "$(git config --system --get-all url.https://github.com/.insteadof | wc -l)" = 2
+            if git config --file /etc/devcontainer/gitconfig-ssh --get-all url.https://github.com/.insteadof; then exit 1; fi
+            test -w /commandhistory
+            test -n "$TZ"
+            # Live Share のエージェントが必要とするネイティブライブラリ
+            dpkg -s libssl3t64 libkrb5-3 libgssapi-krb5-2 zlib1g libicu76 libstdc++6 > /dev/null
+            ssh-keygen -lf /etc/ssh/ssh_known_hosts > /tmp/github-fingerprints
+            grep -qF 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU' /tmp/github-fingerprints
+            grep -qF 'SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM' /tmp/github-fingerprints
+            grep -qF 'SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s' /tmp/github-fingerprints
+            test "$(wc -l < /tmp/github-fingerprints)" = 3
