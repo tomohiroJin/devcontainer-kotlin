@@ -5,7 +5,7 @@ ktlintGradle = "15.0.1"   # ktlint-gradle プラグイン
 detekt = "1.23.8"
 # ktlint 1.8.0 が連れてくる logback 1.3.16 の既知の脆弱性 (LOW 3 件) を避けるための引き上げ。
 # ktlint 側が修正版に追従したら、この行と build.gradle.kts の constraints を消す。
-logback = "1.5.38"
+logback = "1.6.8"
 
 [libraries]
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
