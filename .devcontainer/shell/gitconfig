@@ -1,0 +1,25 @@
+# System-wide Git defaults for the Dev Container (/etc/gitconfig).
+# Values in ~/.gitconfig (including the one VS Code copies from the host) and in
+# each repository's .git/config take precedence over this file.
+[core]
+	pager = less -FRX
+	# Show non-ASCII (for example Japanese) file names as they are.
+	quotepath = false
+[color]
+	ui = auto
+[diff]
+	algorithm = histogram
+	colorMoved = default
+[log]
+	date = iso
+[init]
+	defaultBranch = main
+# Use HTTPS for github.com even when the repository was cloned over SSH
+# (git@github.com:owner/repo.git). HTTPS works with the credentials that
+# VS Code passes in from the host and with `gh auth login`; SSH needs a running
+# SSH agent on the host, which is often missing. The remote URL stored in
+# .git/config is not changed, so the host keeps using SSH.
+# To keep SSH inside the container, see "Git と GitHub CLI" in the README.
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
