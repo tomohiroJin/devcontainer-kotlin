@@ -13,3 +13,6 @@ build/
 
 # OS
 .DS_Store
+
+# 作業用の一時ファイル置き場
+.tmp/

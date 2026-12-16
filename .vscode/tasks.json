@@ -1,25 +1,377 @@
 {
+  // Gradle の出力を「問題」パネル (Problems) に流し込む設定。
+  //
+  // 型エラーや未解決参照は Kotlin LSP がエディタ上に出すが、ktlint / detekt / テスト
+  // 失敗は LSP の守備範囲外で、Gradle を実際に走らせないと分からない。その出力を
+  // problemMatcher で拾っておくと、Problems パネルから該当箇所へ直接飛べる。
+  // 「LSP が黙っていてもビルドは落ちる」類のズレを見つける保険にもなる。
+  //
+  // タスクは 2 系統ある:
+  //   watch:  常駐。`./gradlew -t` がファイルを監視し、保存のたびに自動で走る。
+  //           普段はこちらを出しっぱなしにしておく (先頭 2 つ)。
+  //   gradle: 単発。明示的に叩いたときだけ走る。コミット前の確認や引数付き実行に使う。
+  //
+  // problemMatcher は tasks.json 内で使い回す定義を書けない (拡張機能しか登録できない)
+  // ので、各タスクにインラインで並べている。owner はツールごとに分けてあり、
+  // そのツールを含むタスクを再実行したときだけ、そのツールの指摘が消えて再登録される。
+  //
+  // 各ツールの出力形式 (実測):
+  //   kotlinc : e: file:///abs/File.kt:10:7 Redeclaration:
+  //   ktlint  : /abs/File.kt:10:23 Newline expected after opening parenthesis
+  //   detekt  : /abs/File.kt:55:14: Use require() instead of ... [UseRequire]
+  //   test    :     org.opentest4j.AssertionFailedError at MainTest.kt:9
+  //
+  // ktlint と detekt は「列番号の後にコロンが付くか」だけが違うので、
+  // 正規表現側で相互に食い合わないようにしてある。
   "version": "2.0.0",
   "tasks": [
+    {
+      // ★ 常用するのはこれ。保存するたびに ktlint と detekt が走り、
+      //   その結果が Problems パネルに載る。LSP が出さない指摘を「すぐ」出すための常駐タスク。
+      //
+      // 仕組み: `./gradlew -t` (継続ビルド) が入力ファイルを監視し、変更のたびに
+      // 差分だけ再実行する。その標準出力を problemMatcher が読み、下の background の
+      // beginsPattern から endsPattern までを 1 サイクルとみなして、サイクルごとに
+      // Problems の中身を貼り替える。
+      //
+      // 実測 (Apple Silicon / Docker Desktop / 設定キャッシュ有効):
+      //   1 サイクル 約 0.4s。macOS 側で保存したファイルの変更もコンテナへ伝わる。
+      //
+      // --continue が要る理由: ktlint は ignoreFailures=false なので違反があると
+      // その場でビルドが止まり、detekt まで到達しない。付けておくと両方が毎回走る。
+      //
+      // ktlint も detekt もコンパイルを要求しないので、コードが壊れていても指摘は出る。
+      "label": "watch: 静的解析 (ktlint + detekt)",
+      "detail": "常駐。保存のたびに ktlint / detekt を回して Problems に反映する",
+      "type": "shell",
+      "command": "./gradlew -t --continue ktlintCheck detekt",
+      "isBackground": true,
+      // フォルダを開いた時点で自動的に走り出す (初回だけ VSCode が実行の許可を聞く)。
+      "runOptions": { "runOn": "folderOpen" },
+      // 常駐タスクなのでターミナルは勝手に前に出さない。出力を見たいときは
+      // ターミナルパネルのドロップダウンから "watch: 静的解析" を選ぶ。
+      "presentation": { "reveal": "never", "panel": "dedicated", "clear": false },
+      "problemMatcher": [
+        {
+          "owner": "ktlint",
+          "source": "ktlint",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^(/.+\\.kts?):(\\d+):(\\d+) (\\S.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          },
+          // activeOnStart: 初回の実行には "Change detected" が出ないため、
+          // 最初から解析中とみなさないと 1 サイクル目の指摘を取りこぼす。
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^Change detected, executing build\\.\\.\\.",
+            "endsPattern": "^Waiting for changes to input files"
+          }
+        },
+        {
+          "owner": "detekt",
+          "source": "detekt",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^(/.+\\.kts?):(\\d+):(\\d+): (\\S.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^Change detected, executing build\\.\\.\\.",
+            "endsPattern": "^Waiting for changes to input files"
+          }
+        }
+      ]
+    },
+    {
+      // TDD 用の常駐タスク。保存のたびにテストが走る (RED → GREEN → REFACTOR)。
+      // 上の「watch: 静的解析」と同時に走らせると Gradle デーモンが 2 つ立って
+      // メモリを取り合うので、どちらか一方だけを常駐させること。
+      //
+      // テストの失敗行はファイル名しか出ないので、fileLocation の search で
+      // src 配下から名前で引かせている ("gradle: test" と同じ手口)。
+      "label": "watch: テスト",
+      "detail": "常駐。保存のたびに ./gradlew test を回す (TDD ループ用)",
+      "type": "shell",
+      "command": "./gradlew -t test",
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": false },
+      "problemMatcher": [
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "error",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^e: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^Change detected, executing build\\.\\.\\.",
+            "endsPattern": "^Waiting for changes to input files"
+          }
+        },
+        {
+          "owner": "kotlin-test",
+          "source": "gradle test",
+          "severity": "error",
+          "fileLocation": ["search", { "include": ["${workspaceFolder}/src"] }],
+          "pattern": {
+            "regexp": "^\\s+(\\S.*) at ([\\w$.]+\\.kt):(\\d+)\\s*$",
+            "message": 1,
+            "file": 2,
+            "line": 3
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^Change detected, executing build\\.\\.\\.",
+            "endsPattern": "^Waiting for changes to input files"
+          }
+        }
+      ]
+    },
     {
       "label": "gradle: build",
       "detail": "コンパイル + ktlint + detekt + テスト",
       "type": "shell",
       "command": "./gradlew build",
       "group": { "kind": "build", "isDefault": true },
-      "problemMatcher": []
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": [
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "error",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^e: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^w: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "ktlint",
+          "source": "ktlint",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^(/.+\\.kts?):(\\d+):(\\d+) (\\S.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "detekt",
+          "source": "detekt",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^(/.+\\.kts?):(\\d+):(\\d+): (\\S.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "kotlin-test",
+          "source": "gradle test",
+          "severity": "error",
+          "fileLocation": ["search", { "include": ["${workspaceFolder}/src"] }],
+          "pattern": {
+            "regexp": "^\\s+(\\S.*) at ([\\w$.]+\\.kt):(\\d+)\\s*$",
+            "message": 1,
+            "file": 2,
+            "line": 3
+          }
+        }
+      ]
     },
     {
       "label": "gradle: test",
       "type": "shell",
       "command": "./gradlew test",
       "group": { "kind": "test", "isDefault": true },
-      "problemMatcher": []
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": [
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "error",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^e: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^w: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          // テスト失敗行はファイル名しか出ないので、src 配下から名前で探させる。
+          "owner": "kotlin-test",
+          "source": "gradle test",
+          "severity": "error",
+          "fileLocation": ["search", { "include": ["${workspaceFolder}/src"] }],
+          "pattern": {
+            "regexp": "^\\s+(\\S.*) at ([\\w$.]+\\.kt):(\\d+)\\s*$",
+            "message": 1,
+            "file": 2,
+            "line": 3
+          }
+        }
+      ]
     },
     {
       "label": "gradle: run",
       "type": "shell",
       "command": "./gradlew run",
+      "problemMatcher": [
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "error",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^e: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "warning",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^w: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        }
+      ]
+    },
+    {
+      // 引数付きの実行。実行するたびに入力欄が出る (inputs の runArgs)。
+      "label": "gradle: run (引数を指定)",
+      "detail": "main の args に渡す文字列を入力してから実行する",
+      "type": "shell",
+      "command": "./gradlew run --args=\"${input:runArgs}\"",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      // クラス名 / メソッド名でテストを絞る。VSCode 側にテストエクスプローラが無い
+      // (Kotlin LSP がテスト検出を提供していない) ので、その代わりの導線。
+      //
+      // 入力例:
+      //   MainTest                       クラス単位
+      //   *Main*                         部分一致
+      //   *.引数にKotlinを渡すと...       メソッド単位 (バッククォート名もそのまま書ける)
+      //
+      // --rerun を付けているのは、絞り込みが同じだと Gradle が UP-TO-DATE で
+      // スキップしてしまい「実行したのに何も出ない」状態になるため。
+      "label": "gradle: test (絞り込み)",
+      "detail": "クラス名やメソッド名を指定してテストを実行する",
+      "type": "shell",
+      "command": "./gradlew test --rerun --tests \"${input:testFilter}\"",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": [
+        {
+          "owner": "kotlin-compiler",
+          "source": "kotlinc",
+          "severity": "error",
+          "fileLocation": "absolute",
+          "pattern": {
+            "regexp": "^e: file://(/.+\\.kts?):(\\d+):(\\d+) (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "kotlin-test",
+          "source": "gradle test",
+          "severity": "error",
+          "fileLocation": ["search", { "include": ["${workspaceFolder}/src"] }],
+          "pattern": {
+            "regexp": "^\\s+(\\S.*) at ([\\w$.]+\\.kt):(\\d+)\\s*$",
+            "message": 1,
+            "file": 2,
+            "line": 3
+          }
+        }
+      ]
+    },
+    {
+      // --debug-jvm を付けると JVM がポート 5005 で接続を待ってから main に入る。
+      // このタスクを起動したまま F5 (launch.json のアタッチ構成) を実行する。
+      // タスクは接続待ちでブロックするので、preLaunchTask には使えない。
+      "label": "gradle: run (debug-jvm)",
+      "detail": "デバッガの接続を 5005 で待ってからアプリを実行する",
+      "type": "shell",
+      "command": "./gradlew run --debug-jvm",
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      // テスト側のデバッグ。run と同じくポート 5005 で接続を待つ。
+      // 絞り込まないと全テストが順に止まりに来るので、対象を 1 つに絞ってから使う。
+      "label": "gradle: test (debug-jvm)",
+      "detail": "デバッガの接続を 5005 で待ってからテストを実行する",
+      "type": "shell",
+      "command": "./gradlew test --rerun --debug-jvm --tests \"${input:testFilter}\"",
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
       "problemMatcher": []
     },
     {
@@ -28,10 +380,12 @@
       "type": "shell",
       "command": "./gradlew ktlintFormat",
       "problemMatcher": {
-        "owner": "kotlin",
-        "fileLocation": ["absolute"],
+        "owner": "ktlint",
+        "source": "ktlint",
+        "severity": "warning",
+        "fileLocation": "absolute",
         "pattern": {
-          "regexp": "^(.*\\.kts?):(\\d+):(\\d+)\\s+(.*)$",
+          "regexp": "^(/.+\\.kts?):(\\d+):(\\d+) (\\S.*)$",
           "file": 1,
           "line": 2,
           "column": 3,
@@ -44,10 +398,12 @@
       "type": "shell",
       "command": "./gradlew ktlintCheck",
       "problemMatcher": {
-        "owner": "kotlin",
-        "fileLocation": ["absolute"],
+        "owner": "ktlint",
+        "source": "ktlint",
+        "severity": "warning",
+        "fileLocation": "absolute",
         "pattern": {
-          "regexp": "^(.*\\.kts?):(\\d+):(\\d+)\\s+(.*)$",
+          "regexp": "^(/.+\\.kts?):(\\d+):(\\d+) (\\S.*)$",
           "file": 1,
           "line": 2,
           "column": 3,
@@ -60,7 +416,35 @@
       "detail": "静的解析。レポートは build/reports/detekt/detekt.html",
       "type": "shell",
       "command": "./gradlew detekt",
-      "problemMatcher": []
+      "problemMatcher": {
+        "owner": "detekt",
+        "source": "detekt",
+        "severity": "warning",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(/.+\\.kts?):(\\d+):(\\d+): (\\S.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    }
+  ],
+
+  // タスク実行時に入力欄を出すための定義。${input:<id>} で参照する。
+  "inputs": [
+    {
+      "id": "runArgs",
+      "type": "promptString",
+      "description": "main の args に渡す文字列 (空でも可)",
+      "default": "Alice"
+    },
+    {
+      "id": "testFilter",
+      "type": "promptString",
+      "description": "実行するテスト (例: MainTest / *Main* / *.引数にKotlinを渡すとHello, Kotlin!が返ることを確認する)",
+      "default": "*"
     }
   ]
 }

@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 class MainTest {
     @Test
-    fun `greeting embeds the given name`() {
+    fun `引数にKotlinを渡すとHello, Kotlin!が返ることを確認する`() {
         assertEquals("Hello, Kotlin!", greeting("Kotlin"))
     }
 }

@@ -10,7 +10,7 @@ set -euo pipefail
 EXTENSIONS=(
   ms-vscode-remote.vscode-remote-extensionpack # Dev Containers / Remote-SSH / WSL / Tunnels
   ms-vscode.remote-explorer                    # リモート接続先の一覧 UI
-  ms-azuretools.vscode-docker                  # コンテナ / イメージ管理
+  ms-azuretools.vscode-containers              # コンテナ / イメージ管理 (旧 vscode-docker)
 )
 
 if ! command -v code >/dev/null 2>&1; then

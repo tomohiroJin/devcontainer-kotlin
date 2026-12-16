@@ -6,13 +6,40 @@
   //
   // ※ コンテナ内に入る拡張 (Kotlin / Gradle など) は
   //    .devcontainer/devcontainer.json 側で自動インストールされるので、ここには書かない。
+  //
+  // ※ recommendations は「ワークスペースの推奨」であってホスト専用ではない。
+  //    ms-vscode-remote.* のような UI 拡張は VSCode がホスト側と判断して振り分けるが、
+  //    ms-azuretools.vscode-containers はワークスペース拡張なので、コンテナ接続中に
+  //    案内に従うとコンテナ側にも入る。動作に害はないが、コンテナ内に入っていても
+  //    使い道はない (Docker を触るのはホスト側なので)。
   "recommendations": [
     // リモート開発一式 (Dev Containers / Remote-SSH / WSL / Tunnels)
     "ms-vscode-remote.vscode-remote-extensionpack",
     // リモート接続先の一覧・切り替え UI
     "ms-vscode.remote-explorer",
-    // コンテナ / イメージ / ボリュームの管理
-    "ms-azuretools.vscode-docker"
+    // コンテナ / イメージ / ボリュームの管理。
+    // 旧 ms-azuretools.vscode-docker の中身はこちらに移り、
+    // 旧 ID は薄い extension pack になったので直接こちらを入れる。
+    "ms-azuretools.vscode-containers"
   ],
-  "unwantedRecommendations": []
+
+  // 「推奨しない」リスト。ここに入れておくと VSCode が案内を出さなくなる。
+  //
+  // Extension Pack for Java (vscjava.vscode-java-pack) を除外しているのが要点。
+  // VSCode は Java/Gradle プロジェクトを開くとこれを勧めてくるが、入れると依存として
+  // redhat.java (Eclipse JDT) が付いてきて、Kotlin には何も提供しないまま常駐する。
+  // Kotlin の解析は JetBrains.kotlin-server に一本化してあるので不要。
+  //
+  // JDWP デバッグに使う vscjava.vscode-java-debug と、Gradle タスク UI の
+  // vscjava.vscode-gradle は依存ゼロで単体動作するため、パックを介さず
+  // devcontainer.json から個別に入れている。
+  //
+  // すでに入ってしまったものを消すには ./scripts/prune-container-extensions.sh。
+  "unwantedRecommendations": [
+    "vscjava.vscode-java-pack", // 以下 4 つを引き連れる Extension Pack
+    "redhat.java", // Eclipse JDT。Java 専用エンジン
+    "vscjava.vscode-java-test", // JDT が Kotlin のテストを検出できない
+    "vscjava.vscode-java-dependency",
+    "vscjava.vscode-maven" // このリポジトリは Gradle
+  ]
 }
