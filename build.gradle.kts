@@ -2,6 +2,14 @@ import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.DetektCreateBaselineTask
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
 
+// プラグイン (Kotlin Gradle Plugin / ktlint-gradle / detekt) 自身の依存も
+// buildscript-gradle.lockfile に固定し、CI の Trivy の検査対象にする。
+buildscript {
+    configurations.classpath {
+        resolutionStrategy.activateDependencyLocking()
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.ktlint)
@@ -15,6 +23,30 @@ repositories {
 
 dependencies {
     testImplementation(kotlin("test"))
+
+    // ktlint 1.8.0 は logback 1.3.16 に依存しており、Trivy が修正済みの脆弱性 (LOW 3 件:
+    // CVE-2026-1225 / CVE-2026-9828 / CVE-2026-10532) を報告する。ktlint の実行時だけに
+    // 使われる依存なので、ktlint の configuration に限って修正版へ引き上げる。
+    // ktlint が修正版に追従したら、この constraints と libs.versions.toml の logback を消す。
+    constraints {
+        val logback = listOf(libs.logback.classic, libs.logback.core).map { it.get().toString() }
+        for (configuration in listOf("ktlint", "ktlintRuleset")) {
+            for (module in logback) {
+                add(configuration, module) {
+                    because("logback 1.3.16 の既知の脆弱性を避けるため")
+                }
+            }
+        }
+    }
+}
+
+// --- 依存の固定: gradle.lockfile ------------------------------------------
+// 推移的な依存を含め、解決結果をすべて gradle.lockfile に固定する。
+// コンパイル・テストの依存だけでなく、ktlint / detekt / Kotlin コンパイラが
+// 使う configuration も対象になるので、CI の Trivy がツール側の依存まで検査できる。
+// 依存を更新したら `./gradlew build dependencies --write-locks` で書き直してコミットする。
+dependencyLocking {
+    lockAllConfigurations()
 }
 
 kotlin {
