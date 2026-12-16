@@ -5,9 +5,14 @@ VSCode の Dev Container で Kotlin (JVM) を開発するための環境一式�
 
 ## 前提
 
-- Docker Desktop（起動しておくこと）
+- Docker Desktop（起動しておくこと）。macOS / Windows / Linux のどれでもよい
+  （Linux は Docker Engine でも可）。OS ごとの注意点は「[OS ごとの注意点](#os-ごとの注意点)」
 - VSCode
 - リモート開発用の拡張（ローカル側）→ 後述のとおり自動で案内が出る
+- Docker を入れずに **GitHub Codespaces** で開いてもよい（「[Live Share で共同編集する](#live-share-で共同編集する)」）
+
+このドキュメントのショートカットは macOS の表記（`Cmd`）。Windows / Linux では `Ctrl` に読み替える
+（`Cmd+Shift+P` → `Ctrl+Shift+P`、`Option` → `Alt`）。
 
 ## 起動手順
 
@@ -25,6 +30,76 @@ VSCode の Dev Container で Kotlin (JVM) を開発するための環境一式�
    全部で数分かかると思っておくとよい。
    2 回目以降は名前付きボリュームに残るので、Rebuild しても再ダウンロードは発生しない
 6. 「静的解析の指摘をすぐ出したい」なら、次節の `watch:` タスクを常駐させる
+
+### OS ごとの注意点
+
+| ホスト | 注意点 |
+| --- | --- |
+| macOS（Apple シリコン） | arm64 のイメージが使われる。ベースイメージ・GitHub CLI・Kotlin LSP（Linux arm64 版）はいずれも arm64 に対応しており、CI でも arm64 でビルドと検査をしている |
+| macOS（Intel） / Linux | amd64 のイメージが使われる。追加の注意点はない |
+| Windows | Docker Desktop は WSL 2 バックエンドで使う。リポジトリは **WSL 2 側のファイルシステム（`\\wsl$\...`）にクローンする**か、**Dev Containers: Clone Repository in Container Volume** で開くことを勧める。`C:\` 上のフォルダをそのままマウントすると I/O が遅く、ファイル変更の通知がコンテナに届かず `watch:` タスクが反応しないことがある（Windows 実機では未検証） |
+| Windows | 改行コードは `.gitattributes` で LF に固定してある（`gradlew.bat` だけ CRLF）。`core.autocrlf` の設定に関係なく LF でチェックアウトされることを CI の Windows ジョブで確認している |
+| Windows | `scripts/*.sh` は bash のスクリプト。ホストで使う場合は Git Bash か WSL から実行する。拡張の一括インストールは `Ctrl+Shift+P` → **Extensions: Show Recommended Extensions** でもよい |
+
+コンテナを使わずにホストで `./gradlew build` する場合は JDK 21 が必要（Gradle 本体は Wrapper が取得する）。
+CI では Linux / Windows / macOS の 3 OS でこのビルドを実行している。
+
+## Live Share で共同編集する
+
+コンテナには **Live Share**（`ms-vsliveshare.vsliveshare`）を導入済み。誰かひとりがホストになり、
+ほかの人はゲストとして参加する。ホストは、手元の Dev Container（macOS / Windows / Linux）でも、
+GitHub Codespaces でもよい。
+
+ホストの手順:
+
+1. 上の手順で Dev Container を開く。Codespaces の場合は、GitHub のリポジトリページで
+   **Code → Codespaces → Create codespace** を実行する（2 コア / 8GB 以上。`hostRequirements` で指定済み）
+2. Kotlin LSP のインポートとインデックス作成が終わるのを待つ（ステータスバーの進捗が消えるまで）
+3. コマンドパレットから **Live Share: Start Collaboration Session** を実行し、GitHub か
+   Microsoft のアカウントでサインインする
+4. 表示された招待リンクをゲストに共有する
+5. ゲストの参加時にはホストの承認が必要（`liveshare.guestApprovalRequired: true`）
+
+ゲスト側に必要なのは Live Share 拡張を入れた VS Code（またはブラウザー）だけで、Docker や JDK は不要。
+ゲストの OS も問わない。
+
+- `.vsls.json` により、`.env` 系のファイルはゲストに公開されない（`.env.example` を除く）。
+  `.gitignore` の対象（`build/` など）はツリーから隠す
+- ゲストにデバッグやタスクの操作を許可する設定は既定で無効。ターミナルは読み取り専用で共有される。
+  `watch:` タスクの出力や `./gradlew build` の結果は、ホストが実行して共有する
+- コミットと push はホストが行う。Git と GitHub への認証はホストのコンテナのものが使われる
+  （「[Git と GitHub CLI](#git-と-github-cli)」）
+- **未検証**: ゲストの補完・診断はホストの言語サービスから提供されるのが Live Share の仕組みだが、
+  Kotlin LSP（JetBrains.kotlin-server、Alpha）がゲストに補完・診断を提供できるかは実機で確認していない。
+  ゲストに診断が出ない場合でも、ホストの `./gradlew build`（または `watch:` タスク）の結果が正となる
+- Kotlin の保存時整形は元から無効（「保存時の自動整形について」）。コミット前にホストが
+  `./gradlew ktlintFormat` と `./gradlew build` を実行する
+
+設定の理由と未検証の項目は [docs/toolchain.md](docs/toolchain.md) を参照。
+
+## Git と GitHub CLI
+
+コンテナには Git、OpenSSH クライアント、**GitHub CLI（`gh`）**、curl、jq、less、nano、make、unzip、
+bash の補完が入っている。Git などはベースイメージに含まれるもので、`gh` だけを GitHub 公式の
+apt リポジトリから追加している（署名鍵はリポジトリに含め、CI が SHA-256 を照合する）。
+
+- **名前とメールアドレス**: VS Code がホストの `~/.gitconfig` をコンテナにコピーする。ホストで未設定の場合
+  （Windows で設定が WSL と Windows の片側にしかない場合を含む）は、コンテナで
+  `git config --global user.name` / `user.email` を設定する。コンテナを作り直すと消えるので、
+  ホスト側にも設定しておくと確実
+- **HTTPS の認証**: VS Code がホストの認証情報をコンテナに中継する。うまくいかないときは、コンテナで
+  `gh auth login` を実行し、続けて `gh auth setup-git` を実行すると、Git が `gh` の認証を使う。
+  Codespaces では認証情報が最初から用意されている
+- **SSH でクローンした場合**: `/etc/gitconfig` で `git@github.com:` の URL を HTTPS に読み替えている。
+  ホストに SSH エージェントがなくても、上の HTTPS の認証で push できる。`.git/config` の URL は
+  書き換えないので、ホスト側は SSH のまま。コンテナでも SSH を使う場合は、ホストで SSH エージェントに
+  鍵を登録したうえで `export GIT_CONFIG_SYSTEM=/etc/devcontainer/gitconfig-ssh` を設定する。
+  github.com のホスト鍵は `/etc/ssh/ssh_known_hosts` に登録済み
+- **既定値**: 日本語のファイル名をそのまま表示（`core.quotepath=false`）、`init.defaultBranch=main`、
+  `diff.algorithm=histogram` など。ホストからコピーされた `~/.gitconfig` とリポジトリの設定が優先される
+- **シェルの履歴**: 名前付きボリューム（`/commandhistory`）に保存するので、コンテナを作り直しても残る。
+  エイリアスは `gs`（`git status --short --branch`）、`gd`（`git diff`）、`gl`（`git log` の 1 行グラフ表示）
+- **タイムゾーン**: ホストに環境変数 `TZ` があればその値、なければ `Asia/Tokyo`
 
 ## エラーの見つけかた
 
@@ -188,12 +263,17 @@ VSCode の外から（ホストのターミナルや、ホストで動かして�
 ## 構成
 
 ```
-.devcontainer/Dockerfile              ベースイメージ + 拡張機能ディレクトリの下ごしらえ
-.devcontainer/devcontainer.json       Dev Container 定義（JDK 21 / Gradle / 拡張機能）
-.devcontainer/devcontainer-lock.json  Feature のバージョン固定（再現性のためコミットする）
+.devcontainer/Dockerfile              ベースイメージ（タグ＋ダイジェスト固定）+ GitHub CLI・Git 設定など
+.devcontainer/devcontainer.json       Dev Container 定義（JDK 21 / 拡張機能 / Live Share / Codespaces）
+.devcontainer/apt/                    GitHub CLI の apt 署名鍵とその SHA-256
+.devcontainer/shell/                  /etc/gitconfig と bash の追加設定（履歴・エイリアス）
+.devcontainer/ssh/ssh_known_hosts     github.com のホスト鍵
+.vsls.json                            Live Share でゲストに見せないファイル
 .vscode/extensions.json               ローカル側に入れる拡張の推奨リスト＋除外リスト
 .vscode/tasks.json, launch.json       ビルドタスクとデバッグ構成
-.github/workflows/ci.yml              CI（ビルド＋Dev Container の疎通確認）
+.github/workflows/ci.yml              CI（3 OS でのビルド＋依存の監査＋amd64 / arm64 の Dev Container 検査）
+.github/dependabot.yml                依存・Actions・ベースイメージの更新提案
+docs/toolchain.md                     採用理由・調査日・検証した項目と未検証の項目
 CLAUDE.md                             Claude Code 向けの前提と手順
 scripts/install-host-extensions.sh    ローカル側拡張の一括インストール
 scripts/prune-container-extensions.sh コンテナに残った不要な拡張の掃除
@@ -202,6 +282,7 @@ build.gradle.kts                      ビルド定義（Kotlin DSL）
 settings.gradle.kts                   プロジェクト名
 gradle.properties                     Gradle の実行オプション
 gradle/libs.versions.toml             バージョンカタログ（各ツールのバージョンはここ）
+*.lockfile                            依存の解決結果の固定（Gradle の dependency locking）
 gradlew / gradle/wrapper/             Gradle Wrapper（ビルドは常にこれ経由）
 .editorconfig                         書式ルールの実体（ktlint がここを読む）
 config/detekt/detekt.yml              detekt の追加ルール設定
@@ -223,19 +304,21 @@ src/test/kotlin/                      テストコード（kotlin-test + JUnit P
 
 ### コンテナの中身
 
-- ベースイメージ: `mcr.microsoft.com/devcontainers/java:1-21-bookworm`（JDK 21）。
-  `.devcontainer/Dockerfile` で 1 枚かぶせているが、やっているのは
-  `~/.vscode-server/extensions` を `vscode` 所有で作ることだけ（理由は下記）
-- Dev Container Feature `ghcr.io/devcontainers/features/java` で `gradle` コマンドも追加
-  （通常のビルドは Wrapper を使うので、`gradle init` などの補助用途）
-- 名前付きボリューム 2 つ。どちらもコンテナを作り直しても中身が残る
+- ベースイメージ: `mcr.microsoft.com/devcontainers/java:3.1.10-21-trixie`（Microsoft Build of OpenJDK 21 /
+  Debian 13）。タグとダイジェストの両方で固定し、更新は Dependabot が PR で提案する。
+  `.devcontainer/Dockerfile` で足しているのは、GitHub CLI、`/etc/gitconfig`、github.com のホスト鍵、
+  シェル履歴のマウント先、`~/.vscode-server/extensions` を `vscode` 所有で作ること（理由は下記）
+- Dev Container Features は使わない。以前は Feature で `gradle` コマンドを `latest` で入れていたが、
+  ビルドは常に Wrapper（`./gradlew`）を使うので外した。Dockerfile だけでイメージが決まる
+- 名前付きボリューム 3 つ。どれもコンテナを作り直しても中身が残る
 
 | ボリューム | マウント先 | 目的 |
 | --- | --- | --- |
 | `devcontainer-kotlin-gradle` | `/home/vscode/.gradle` | 依存ライブラリと Gradle 本体のキャッシュ |
 | `devcontainer-kotlin-extensions` | `/home/vscode/.vscode-server/extensions` | 拡張機能。Kotlin LSP だけで 1.2GB あるので毎回落とし直したくない |
+| `devcontainer-kotlin-history-<id>` | `/commandhistory` | シェルの履歴（`<id>` は Dev Container ごとの ID） |
 
-後者には注意点がある。空の名前付きボリュームを既存パスに被せると、Docker は
+拡張機能のボリュームには注意点がある。空の名前付きボリュームを既存パスに被せると、Docker は
 **イメージ側のディレクトリの中身と所有者**をボリュームへコピーする。イメージに
 そのパスが無いとボリュームは `root` 所有で作られ、VSCode Server が拡張を書き込めず
 `Permission denied` で接続自体が失敗する。`postCreateCommand` での `chown` は
@@ -262,6 +345,7 @@ VSCode Server 本体 (`~/.vscode-server/bin`) はボリュームに含めてい�
 | `tamasfe.even-better-toml` | `gradle/libs.versions.toml` の編集支援 |
 | `github.vscode-github-actions` | `.github/workflows/` の編集支援 |
 | `usernamehw.errorlens` | 診断を行内に直接表示する（見落とし防止） |
+| `ms-vsliveshare.vsliveshare` | Live Share。このコンテナをホストにして共同編集する（「Live Share で共同編集する」） |
 
 追加したい場合は `devcontainer.json` の `customizations.vscode.extensions` に
 拡張 ID を足して **Dev Containers: Rebuild Container**。
@@ -464,22 +548,54 @@ Kotlin LSP の DAP が安定版になれば、デバッグは VSCode 側に寄�
 
 ## CI
 
-`.github/workflows/ci.yml` で push / PR 時に 2 ジョブ走る。
+`.github/workflows/ci.yml` で push / PR / 週 1 回（月曜）/ 手動実行のときに走る。
 
 | ジョブ | 内容 |
 | --- | --- |
-| `build` | `actions/setup-java` + Gradle キャッシュで `./gradlew build`。速い。日常の検証はこちら |
-| `devcontainer` | `devcontainers/ci` で **Dev Container と同一の環境**でビルド。環境定義自体の壊れを検知する |
+| `build`（Linux / Windows / macOS） | LF でのチェックアウトの確認、Gradle Wrapper の JAR の SHA-256 照合、`actions/setup-java`（Temurin 21）+ Gradle キャッシュで `./gradlew build`。Linux ではさらに Trivy でロックファイルの依存を監査する |
+| `devcontainer`（amd64 / arm64） | `devcontainers/ci` で **Dev Container と同一の環境**を amd64 と arm64（Apple シリコンの Mac が使う）の両方でビルドし、中で `./gradlew build`、`gh`・Git の設定・github.com のホスト鍵の指紋・履歴ボリューム・Live Share の前提ライブラリ・JDK のパスを確認する |
 
-`build` ジョブはテスト・detekt・ktlint のレポートを artifact として残す（保持 7 日）。
+`build` ジョブはテスト・detekt・ktlint のレポートを OS ごとに artifact として残す（保持 7 日）。
+Actions はすべてコミット SHA で固定し（バージョンはコメント）、ワークフローの権限は `contents: read` だけにしている。
+
+## 依存関係とセキュリティの保守
+
+- **Dependabot**（`.github/dependabot.yml`）が毎週、Gradle の依存（`gradle/libs.versions.toml` と Wrapper）、
+  GitHub Actions、Dockerfile のベースイメージを確認して PR を出す
+- **依存の固定**: `build.gradle.kts` の `dependencyLocking` で、推移的な依存を含めた解決結果を
+  `gradle.lockfile`（コンパイル・テスト・ktlint・detekt・Kotlin コンパイラ）と
+  `buildscript-gradle.lockfile`（Gradle プラグイン）に固定している。
+  `settings-gradle.lockfile` は Gradle が生成する空のファイル
+- **監査**: CI が [Trivy](https://trivy.dev/) でロックファイルを検査する。すべての深刻度を表示し、
+  HIGH / CRITICAL があれば失敗する。依存を変えていなくても週 1 回は走るので、新しく公開された脆弱性も拾う。
+  コンテナイメージ（Debian のパッケージ）の脆弱性スキャンは行っていない（ベースイメージの更新は Dependabot に任せる）
+
+依存を更新したら（Dependabot の PR でロックファイルが更新されていない場合も）、ロックファイルを書き直してコミットする。
+
+```bash
+./gradlew build dependencies buildEnvironment --write-locks
+```
+
+ローカルで監査する場合（Trivy を入れてある場合）:
+
+```bash
+trivy fs --include-dev-deps --scanners vuln --skip-dirs build --skip-dirs .gradle .
+```
+
+ktlint 1.8.0 が連れてくる logback 1.3.16 には修正済みの脆弱性（LOW 3 件）があるため、
+`build.gradle.kts` の `constraints` で ktlint の実行時だけ logback を 1.5 系の修正版に上げている。
+ktlint が修正版に追従したら、この constraints と `libs.versions.toml` の `logback` を消す。
 
 ## バージョンを変えたいとき
 
 | 対象 | 変更箇所 |
 | --- | --- |
-| Kotlin / ktlint / detekt | `gradle/libs.versions.toml` |
-| JDK | `.devcontainer/Dockerfile` の `FROM` タグと `build.gradle.kts` の `jvmToolchain(21)` の両方 |
-| Gradle | `./gradlew wrapper --gradle-version <version>` を実行 |
+| Kotlin / ktlint / detekt | `gradle/libs.versions.toml`（変更後にロックファイルを書き直す） |
+| JDK | `.devcontainer/Dockerfile` の `FROM`、`build.gradle.kts` の `jvmToolchain(21)` と detekt の `jvmTarget`、`.github/workflows/ci.yml` の `java-version`、`devcontainer.json` の名前 |
+| Gradle | 公式の配布 ZIP の SHA-256 を確認してから `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256>` を **2 回** 実行（2 回目で Wrapper の JAR とスクリプトが新しい版になる）。CI の Wrapper JAR の SHA-256 も更新する |
+
+JDK 25（現行の LTS）へ上げていない理由は [docs/toolchain.md](docs/toolchain.md) の「JDK」を参照
+（detekt 1.23.8 が JDK 25 上で動かない）。
 
 Kotlin のバージョン上限は無くなった（旧構成では `fwcd.kotlin` の同梱コンパイラの都合で
 2.2.x が上限だった）。上げたあとは Kotlin LSP の Output に取り込みエラーが出ていないか、
@@ -606,7 +722,8 @@ docker volume rm devcontainer-kotlin-extensions   # 拡張機能（1.2GB 落と�
   は意図的にコミットしている（これが無いと Wrapper が動かない）
 - キャッシュを捨てたい場合の `docker volume rm` はトラブルシューティングの項を参照
 - ビルド時に `Deprecated Gradle features were used ... incompatible with Gradle 10` が出るが、
-  これは detekt 1.23.8 のプラグインが `ReportingExtension.file(String)` を使っているため。
-  Gradle 9 では問題なく動く。detekt 2.x か Gradle 10 対応版で解消される見込み
+  これは detekt 1.23.8 のプラグインが `ReportingExtension.file(String)` と
+  `Configuration.setVisible(boolean)` を使っているため（`--warning-mode all` で確認できる）。
+  Gradle 9 では問題なく動く。Gradle 10 へ上げる前に detekt 2.x（2026-12 時点ではまだ alpha）への移行が必要
 - detekt の既存指摘をまとめて棚上げしたい場合は `./gradlew detektBaseline`。
   `config/detekt/baseline.xml` が生成され、以降は自動で読み込まれる

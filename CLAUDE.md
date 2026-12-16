@@ -15,15 +15,21 @@ VSCode + Dev Container で Kotlin (JVM) を書くための環境そのものが�
 
 | 要素 | バージョン | 決まっている場所 |
 | --- | --- | --- |
-| Kotlin | 2.2.21 | `gradle/libs.versions.toml` |
+| Kotlin | 2.5.0 | `gradle/libs.versions.toml` |
 | JDK | 21 (`jvmToolchain(21)`) | `build.gradle.kts` |
-| Gradle | 9.7.1 (wrapper) | `gradle/wrapper/gradle-wrapper.properties` |
+| Gradle | 9.9.4 (wrapper) | `gradle/wrapper/gradle-wrapper.properties` |
 | ktlint | 1.8.0 | `gradle/libs.versions.toml` / ルールは `.editorconfig` |
 | detekt | 1.23.8 | `gradle/libs.versions.toml` / ルールは `config/detekt/detekt.yml` |
 | テスト | `kotlin("test")` + JUnit Platform | `build.gradle.kts` |
 
 バージョンは必ず `gradle/libs.versions.toml` (version catalog) 経由で参照する。
 `build.gradle.kts` に直接バージョン文字列を書かないこと。
+
+依存の解決結果は `gradle.lockfile` / `buildscript-gradle.lockfile` に固定してある (dependency locking)。
+バージョンや依存を変えたら `./gradlew build dependencies buildEnvironment --write-locks` で
+ロックファイルを書き直し、一緒にコミットする。CI の Trivy はこのロックファイルを監査する。
+
+JDK 25 へは上げていない (detekt 1.23.8 が JDK 25 上で動かない)。理由は `docs/toolchain.md`。
 
 ## ビルドとテストの実行方法（重要）
 
