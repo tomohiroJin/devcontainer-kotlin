@@ -1,0 +1,29 @@
+# shellcheck shell=bash
+# Interactive bash additions for the Dev Container, sourced from ~/.bashrc of
+# the vscode user. The prompt and completion come from the base image.
+
+case $- in
+    *i*) ;;
+    *) return ;;
+esac
+
+# /commandhistory is a named volume (see devcontainer.json), so the history
+# survives a container rebuild. Fall back to the home directory without it.
+if [ -d /commandhistory ] && [ -w /commandhistory ]; then
+    HISTFILE=/commandhistory/.bash_history
+    # A file left by another UID (the volume outlives a UID change) cannot be
+    # written; keep a separate file in that case.
+    if [ -e "$HISTFILE" ] && [ ! -w "$HISTFILE" ]; then
+        HISTFILE=/commandhistory/.bash_history.$UID
+    fi
+fi
+HISTSIZE=10000
+HISTFILESIZE=10000
+HISTCONTROL=ignoreboth:erasedups
+shopt -s histappend
+# Save each command at once so that the history survives an abrupt stop.
+PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+
+alias gs='git status --short --branch'
+alias gd='git diff'
+alias gl='git log --oneline --graph --decorate -20'

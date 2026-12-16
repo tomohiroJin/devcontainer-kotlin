@@ -3,20 +3,28 @@
 {
   "name": "Kotlin (JDK 21 / Gradle)",
 
-  // イメージは Dockerfile 経由。ベースは公式の devcontainers/java:1-21-bookworm で、
-  // 拡張機能ディレクトリを vscode 所有で先に作るためだけに一枚かぶせている (理由は Dockerfile 参照)。
+  // イメージは Dockerfile 経由。ベースは公式の devcontainers/java (JDK 21 / Debian 13 trixie) を
+  // タグとダイジェストで固定し、GitHub CLI・Git の既定設定・github.com のホスト鍵・
+  // シェル履歴のマウント先・拡張機能ディレクトリを足している (理由は Dockerfile 参照)。
+  //
+  // Dev Container Features は使わない。以前は java feature で Gradle を "latest" で
+  // 入れていたが、ビルドは常に ./gradlew (バージョンは gradle-wrapper.properties で固定) を
+  // 使うので不要で、"latest" はビルドのたびに中身が変わる。Dockerfile だけでイメージが決まる。
   "build": {
     "dockerfile": "Dockerfile"
   },
 
-  "features": {
-    // JDK 本体はイメージ同梱のものを使い、Gradle だけ追加でインストールする。
-    // (通常のビルドは ./gradlew を使うので、これは `gradle init` などの補助用)
-    "ghcr.io/devcontainers/features/java:1": {
-      "version": "none",
-      "installGradle": true,
-      "gradleVersion": "latest"
-    }
+  // Codespaces で作成するマシンの下限。Kotlin LSP (IntelliJ ベース) と Gradle デーモン、
+  // Kotlin デーモンがそれぞれ JVM を立てるので、メモリは 8GB を下限にしている。
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+
+  // タイムゾーンはホストの TZ、なければ Asia/Tokyo。
+  "containerEnv": {
+    "TZ": "${localEnv:TZ:Asia/Tokyo}"
   },
 
   "mounts": [
@@ -32,7 +40,9 @@
     // redhat.java (Eclipse JDT) が居座り、Kotlin には何も提供しないまま常駐する。
     // 掃除は ./scripts/prune-container-extensions.sh、予防は
     // .vscode/extensions.json の unwantedRecommendations。
-    "source=devcontainer-kotlin-extensions,target=/home/vscode/.vscode-server/extensions,type=volume"
+    "source=devcontainer-kotlin-extensions,target=/home/vscode/.vscode-server/extensions,type=volume",
+    // シェルの履歴。コンテナを作り直しても残る (読み込みは .devcontainer/shell/bashrc)。
+    "source=devcontainer-kotlin-history-${devcontainerId},target=/commandhistory,type=volume"
   ],
 
   // 名前付きボリュームは root 所有で作られるため、remoteUser に渡し直す。
@@ -65,7 +75,11 @@
         "editorconfig.editorconfig", // .editorconfig の適用
         "tamasfe.even-better-toml", // gradle/libs.versions.toml の編集支援
         "github.vscode-github-actions", // .github/workflows/ の編集支援
-        "usernamehw.errorlens" // 診断を行内に直接表示する (見落とし防止)
+        "usernamehw.errorlens", // 診断を行内に直接表示する (見落とし防止)
+        // --- 共同編集 ---
+        // Live Share。このコンテナをホストにしてゲストを招く。ゲストはホスト側
+        // (このコンテナ) の Kotlin LSP などの言語サービスを使う。
+        "ms-vsliveshare.vsliveshare"
       ],
       "settings": {
         // --- Kotlin LSP (JetBrains.kotlin-server) ---
@@ -79,6 +93,10 @@
         // devcontainer 上で先に設定するとサーバの初期セットアップがハングする。
         // https://github.com/Kotlin/kotlin-lsp/issues/251
         //
+        // --- Live Share ---
+        // 招待リンクを知っているだけでは参加できず、ホストの承認を必要にする。
+        "liveshare.guestApprovalRequired": true,
+        //
         // --- エディタ共通 ---
         "files.eol": "\n",
         "editor.formatOnSave": true,
@@ -91,6 +109,9 @@
           "editor.formatOnSave": false
         }
       }
+    },
+    "codespaces": {
+      "openFiles": ["README.md"]
     }
   },
 
